@@ -1,0 +1,498 @@
+(() => {
+  "use strict";
+  const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
+  const KEY_SESSION = "tcfPractice.session.v1";
+  const KEY_PREFS = "tcfPractice.prefs.v2"; // v2: empty selection = nothing (was: = all)
+  const $ = (id) => document.getElementById(id);
+
+  // data-co.js and data-ce.js each push their questions into window.TCF_ITEMS.
+  const ITEMS = window.TCF_ITEMS || [];
+  const skillsLoaded = new Set(ITEMS.map((it) => it.skill));
+  if (!skillsLoaded.has("CO") || !skillsLoaded.has("CE")) {
+    $("loading").textContent = "data-co.js / data-ce.js not found or incomplete — run ./practice/build.sh in Git Bash first.";
+    return;
+  }
+  const BY_ID = new Map(ITEMS.map((it) => [it.id, it]));
+  const TESTS = [...new Set(ITEMS.map((it) => it.test))].sort((a, b) => a - b);
+
+  // ---------- storage (never trusted to exist) ----------
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
+  };
+
+  // ---------- display toggles ----------
+  const TOGGLES = [
+    ["showQuestion", "Show question"],
+    ["showText", "Show transcript / reading text (after answering)"],
+    ["showNotes", "Show study notes (after answering)"],
+    ["shuffleChoices", "Shuffle answer positions"],
+    ["fastJump", "Fast jump (auto-next 1s after a correct answer)"],
+  ];
+  const prefs = Object.assign(
+    { showQuestion: false, showText: false, showNotes: false, shuffleChoices: false, fastJump: false,
+      order: "level", levelsCO: LEVELS.slice(), levelsCE: LEVELS.slice(), tests: TESTS.slice(),
+      random: "no", limit: "", includeIncomplete: false },
+    store.get(KEY_PREFS) || {}
+  );
+  if (!["no", "group", "all"].includes(prefs.random)) prefs.random = "no";
+  const savePrefs = () => store.set(KEY_PREFS, prefs);
+
+  function renderToggles() {
+    document.querySelectorAll("[data-toggles]").forEach((box) => {
+      box.innerHTML = "";
+      for (const [key, label] of TOGGLES) {
+        const l = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!prefs[key];
+        cb.addEventListener("change", () => {
+          prefs[key] = cb.checked;
+          savePrefs();
+          renderToggles();
+          if (!$("quiz").hidden) renderQuestion();
+        });
+        l.append(cb, " " + label);
+        box.append(l);
+      }
+    });
+  }
+
+  // ---------- helpers ----------
+  const shuffle = (arr) => {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  const fmtTime = (ms) => {
+    const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, "0"), mm = String(m).padStart(2, "0");
+    return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  };
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0) + "%";
+  const el = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") e.className = v;
+      else if (k === "html") e.innerHTML = v;
+      else e.setAttribute(k, v);
+    }
+    for (const k of kids) e.append(k);
+    return e;
+  };
+  const meta = (it) => `${it.skill} · ${it.level} · Test ${it.test} · Q${it.q}`;
+  const choiceText = (it, key) => (it.choices.find((c) => c.key === key) || {}).text || "—";
+
+  function show(section) {
+    for (const s of ["setup", "quiz", "summary", "loading"]) $(s).hidden = s !== section;
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- setup screen ----------
+  function buildSetup() {
+    for (const sk of ["CO", "CE"]) {
+      const lb = $("levelBox" + sk);
+      lb.innerHTML = "";
+      for (const lv of LEVELS) {
+        const cb = el("input", { type: "checkbox", value: lv });
+        cb.checked = prefs["levels" + sk].includes(lv);
+        cb.addEventListener("change", readSetup);
+        lb.append(el("label", {}, cb, " " + lv));
+      }
+    }
+    const tb = $("testBox");
+    tb.innerHTML = "";
+    for (const t of TESTS) {
+      const cb = el("input", { type: "checkbox", value: String(t) });
+      cb.checked = prefs.tests.includes(t);
+      cb.addEventListener("change", readSetup);
+      tb.append(el("label", {}, cb, " " + t));
+    }
+    document.querySelectorAll('input[name="order"]').forEach((r) => (r.checked = r.value === prefs.order));
+    document.querySelectorAll('input[name="random"]').forEach((r) => (r.checked = r.value === prefs.random));
+    $("limit").value = prefs.limit;
+    $("includeIncomplete").checked = prefs.includeIncomplete;
+    $("incompleteCount").textContent = ITEMS.filter((it) => it.incomplete).length;
+    document.querySelectorAll('#setup input[type="radio"], #limit, #includeIncomplete')
+      .forEach((i) => i.addEventListener("change", readSetup));
+    readSetup();
+  }
+
+  function readSetup() {
+    prefs.order = document.querySelector('input[name="order"]:checked').value;
+    prefs.random = document.querySelector('input[name="random"]:checked').value;
+    for (const sk of ["CO", "CE"]) {
+      prefs["levels" + sk] = [...$("levelBox" + sk).querySelectorAll("input:checked")].map((i) => i.value);    }
+    prefs.tests = [...$("testBox").querySelectorAll("input:checked")].map((i) => Number(i.value));
+    prefs.limit = $("limit").value;
+    prefs.includeIncomplete = $("includeIncomplete").checked;
+    savePrefs();
+    const n = selectItems().length;
+    $("matchCount").textContent = n;
+    $("startBtn").disabled = n === 0;
+  }
+
+  // Filters are AND-ed: level (per skill: CO row / CE row) AND test. Nothing selected = no questions.
+  function filtered() {
+    return ITEMS.filter((it) => {
+      return (
+        prefs["levels" + it.skill].includes(it.level) &&
+        prefs.tests.includes(it.test) &&
+        (prefs.includeIncomplete || !it.incomplete)
+      );
+    });
+  }
+
+  // Order + random:
+  //   no    -> fixed order (by level or by test)
+  //   group -> keep the level/test blocks in order, shuffle questions inside each block
+  //   all   -> shuffle everything (order setting ignored)
+  function orderList(items) {
+    if (prefs.random === "all") return shuffle(items);
+    const skillRank = (s) => (s === "CO" ? 0 : 1);
+    const byLevel = prefs.order === "level";
+    const groupKey = (it) => (byLevel ? LEVELS.indexOf(it.level) : it.test);
+    const list = items.slice().sort((a, b) =>
+      groupKey(a) - groupKey(b) ||
+      (byLevel ? a.test - b.test : 0) ||
+      skillRank(a.skill) - skillRank(b.skill) || a.q - b.q);
+    if (prefs.random !== "group") return list;
+    const out = [];
+    for (let i = 0; i < list.length; ) {
+      let j = i;
+      while (j < list.length && groupKey(list[j]) === groupKey(list[i])) j++;
+      out.push(...shuffle(list.slice(i, j)));
+      i = j;
+    }
+    return out;
+  }
+
+  function selectItems() {
+    let list = orderList(filtered());
+    const n = parseInt(prefs.limit, 10);
+    if (n > 0) list = list.slice(0, n);
+    return list;
+  }
+
+  function applyRange() {
+    const want = new Set();
+    for (const part of $("testRange").value.split(/[,;\s]+/)) {
+      const m = part.match(/^(\d+)(?:-(\d+))?$/);
+      if (!m) continue;
+      let a = +m[1], b = m[2] ? +m[2] : a;
+      if (a > b) [a, b] = [b, a];
+      for (let t = a; t <= b; t++) want.add(t);
+    }
+    $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = want.has(+cb.value)));
+    readSetup();
+  }
+
+  // ---------- session ----------
+  let S = null; // {ids, perms, answers, cur, elapsed, finished, label}
+  let tick = null, runningSince = null, jumpTimer = null;
+
+  function newSession(ids, label) {
+    S = {
+      ids,
+      perms: ids.map((id) => shuffle(BY_ID.get(id).choices.map((c) => c.key))),
+      answers: {},
+      cur: 0,
+      elapsed: 0,
+      finished: false,
+      label,
+    };
+    saveSession();
+    startQuiz();
+  }
+  const saveSession = () => S && store.set(KEY_SESSION, Object.assign({}, S, { elapsed: elapsedNow() }));
+
+  function elapsedNow() {
+    return S.elapsed + (runningSince ? Date.now() - runningSince : 0);
+  }
+  function startTimer() {
+    if (runningSince) return;
+    runningSince = Date.now();
+    tick = setInterval(() => {
+      $("timer").textContent = fmtTime(elapsedNow());
+    }, 500);
+    $("timer").textContent = fmtTime(elapsedNow());
+  }
+  function stopTimer() {
+    if (runningSince) S.elapsed += Date.now() - runningSince;
+    runningSince = null;
+    clearInterval(tick);
+  }
+
+  function startQuiz() {
+    show("quiz");
+    if (Object.keys(S.answers).length < S.ids.length) startTimer();
+    else $("timer").textContent = fmtTime(S.elapsed);
+    renderQuestion();
+  }
+
+  function renderQuestion() {
+    const it = BY_ID.get(S.ids[S.cur]);
+    const picked = S.answers[S.cur];
+    const answered = picked !== undefined;
+    const done = Object.keys(S.answers).length;
+    const correct = Object.entries(S.answers).filter(([i, k]) => BY_ID.get(S.ids[i]).answer === k).length;
+
+    $("qMeta").textContent = meta(it);
+    $("qProgress").textContent = `Question ${S.cur + 1}/${S.ids.length}`;
+    $("qScore").textContent = `Correct ${correct}/${done}`;
+
+    const qBox = $("qQuestion");
+    qBox.hidden = !prefs.showQuestion || !it.question;
+    qBox.textContent = it.question;
+
+    // Incomplete questions: options live only in the transcript, so keep A–D order and letters.
+    const shuffled = prefs.shuffleChoices && !it.incomplete;
+    const order = shuffled ? S.perms[S.cur] : it.choices.map((c) => c.key);
+    const ol = $("qChoices");
+    ol.innerHTML = "";
+    order.forEach((key, i) => {
+      const b = el("button", {},
+        el("span", { class: "k" }, shuffled ? String(i + 1) : key),
+        el("span", {}, choiceText(it, key)));
+      if (answered) {
+        b.disabled = false;
+        if (key === it.answer) b.classList.add("ok");
+        else if (key === picked) b.classList.add("bad");
+      }
+      b.addEventListener("click", () => choose(key));
+      ol.append(el("li", {}, b));
+    });
+
+    const fb = $("qFeedback");
+    fb.hidden = !answered;
+    if (answered) {
+      const ok = picked === it.answer;
+      fb.className = "feedback " + (ok ? "ok" : "bad");
+      fb.textContent = ok ? "✓ Correct" : "✗ Wrong";
+    }
+
+    const tBox = $("qText");
+    tBox.hidden = !((it.incomplete || (answered && prefs.showText)) && (it.text || it.image));
+    tBox.innerHTML = "";
+    if (!tBox.hidden) {
+      tBox.append(el("div", { class: "label" }, it.incomplete
+        ? "Transcript — some options are missing above; read them here"
+        : it.skill === "CO" ? "Transcript" : "Reading text"));
+      if (it.image) tBox.append(el("img", { src: it.image, alt: "", loading: "lazy" }));
+      if (it.text) tBox.append(el("div", {}, it.text));
+    }
+    const nBox = $("qNotes");
+    nBox.hidden = !(answered && prefs.showNotes);
+    nBox.innerHTML = it.notes
+      ? `<div class="label">Study notes</div>${it.notes}`
+      : `<div class="label">Study notes</div><p class="muted">No study notes for this question.</p>`;
+
+    $("prevBtn").disabled = S.cur === 0;
+    const last = S.cur === S.ids.length - 1;
+    $("nextBtn").textContent = last ? "See results" : "Next →";
+  }
+
+  function choose(key) {
+    if (S.answers[S.cur] !== undefined) return; // first click counts
+    S.answers[S.cur] = key;
+    saveSession();
+    renderQuestion();
+    const it = BY_ID.get(S.ids[S.cur]);
+    if (prefs.fastJump && key === it.answer && S.cur < S.ids.length - 1) {
+      const from = S.cur;
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(() => {
+        if (S && S.cur === from && !$("quiz").hidden) go(1);
+      }, 1000);
+    }
+    if (Object.keys(S.answers).length === S.ids.length) {
+      stopTimer(); // all answered -> freeze the clock
+      $("timer").textContent = fmtTime(S.elapsed);
+      saveSession();
+    }
+  }
+
+  function go(delta) {
+    clearTimeout(jumpTimer);
+    const n = S.cur + delta;
+    if (n < 0) return;
+    if (n >= S.ids.length) return finish();
+    S.cur = n;
+    saveSession();
+    renderQuestion();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- summary ----------
+  function finish() {
+    stopTimer();
+    S.finished = true;
+    saveSession();
+    renderSummary();
+    show("summary");
+  }
+
+  function renderSummary() {
+    const rows = S.ids.map((id, i) => {
+      const it = BY_ID.get(id);
+      const picked = S.answers[i];
+      return { it, i, picked, ok: picked === it.answer, done: picked !== undefined };
+    });
+    const total = rows.length, done = rows.filter((r) => r.done).length, ok = rows.filter((r) => r.ok).length;
+    const avg = done ? fmtTime(S.elapsed / done) : "—";
+    $("sumHead").innerHTML =
+      `<div><b>${ok}/${total}</b> correct (${pct(ok, total)}) · answered ${done}/${total}` +
+      (done ? ` · accuracy on answered: ${pct(ok, done)}` : "") + `</div>` +
+      `<div>⏱ Total time: <b>${fmtTime(S.elapsed)}</b> · average ${avg} per question</div>`;
+
+    // skill x level table
+    const skills = ["CO", "CE"].filter((s) => rows.some((r) => r.it.skill === s));
+    const agg = (filter) => {
+      const rs = rows.filter(filter);
+      return { ok: rs.filter((r) => r.ok).length, n: rs.length };
+    };
+    const cell = ({ ok, n }) => (n ? `${ok}/${n} <span class="muted">(${pct(ok, n)})</span>` : "");
+    let h = `<table><tr><th>Level</th>${skills.map((s) => `<th class="num">${s}</th>`).join("")}` +
+      (skills.length > 1 ? `<th class="num">Total</th>` : "") + `</tr>`;
+    for (const lv of LEVELS) {
+      const t = agg((r) => r.it.level === lv);
+      if (!t.n) continue;
+      h += `<tr><td>${lv}</td>${skills.map((s) => `<td class="num">${cell(agg((r) => r.it.level === lv && r.it.skill === s))}</td>`).join("")}` +
+        (skills.length > 1 ? `<td class="num">${cell(t)}</td>` : "") + `</tr>`;
+    }
+    $("sumLevel").innerHTML = h + `</table>`;
+
+    // per test table
+    const tests = [...new Set(rows.map((r) => r.it.test))].sort((a, b) => a - b);
+    h = `<table><tr><th>Test</th>${skills.map((s) => `<th class="num">${s}</th>`).join("")}` +
+      (skills.length > 1 ? `<th class="num">Total</th>` : "") + `</tr>`;
+    for (const t of tests) {
+      h += `<tr><td>${t}</td>${skills.map((s) => `<td class="num">${cell(agg((r) => r.it.test === t && r.it.skill === s))}</td>`).join("")}` +
+        (skills.length > 1 ? `<td class="num">${cell(agg((r) => r.it.test === t))}</td>` : "") + `</tr>`;
+    }
+    $("sumTest").innerHTML = h + `</table>`;
+
+    // wrong + unanswered list
+    const wrong = rows.filter((r) => !r.ok);
+    $("retryWrong").disabled = !wrong.length;
+    const box = $("sumWrong");
+    box.innerHTML = wrong.length ? "" : `<p class="muted">No wrong answers 🎉</p>`;
+    for (const r of wrong) {
+      const d = el("div", { class: "card wrong-item" });
+      d.append(el("div", { class: "tag" }, meta(r.it) + (r.done ? "" : " — unanswered")));
+      if (r.it.question) d.append(el("div", { class: "muted" }, r.it.question));
+      if (r.done) d.append(el("div", { class: "bad" }, "✗ " + choiceText(r.it, r.picked)));
+      d.append(el("div", { class: "ok" }, "✓ " + choiceText(r.it, r.it.answer)));
+      if (r.it.notes || r.it.text) {
+        const det = el("details");
+        det.append(el("summary", {}, "Show transcript / study notes"));
+        if (r.it.text) det.append(el("p", {}, r.it.text));
+        if (r.it.notes) det.append(el("div", { class: "notes", html: r.it.notes }));
+        d.append(det);
+      }
+      box.append(d);
+    }
+  }
+
+  // ---------- wiring ----------
+  function wire() {
+    $("applyRange").addEventListener("click", applyRange);
+    $("testRange").addEventListener("keydown", (e) => e.key === "Enter" && applyRange());
+    document.querySelectorAll("[data-level-all], [data-level-clear]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const sk = b.dataset.levelAll || b.dataset.levelClear;
+        $("levelBox" + sk).querySelectorAll("input").forEach((cb) => (cb.checked = !!b.dataset.levelAll));
+        readSetup();
+      })
+    );
+    $("selectAllTests").addEventListener("click", () => {
+      $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = true));
+      readSetup();
+    });
+    $("clearTests").addEventListener("click", () => {
+      $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = false));
+      $("testRange").value = "";
+      readSetup();
+    });
+    $("startBtn").addEventListener("click", () => {
+      const list = selectItems();
+      if (!list.length) return; // Start is disabled when nothing matches
+      newSession(list.map((it) => it.id), null);
+    });
+    $("prevBtn").addEventListener("click", () => go(-1));
+    $("nextBtn").addEventListener("click", () => go(1));
+    // In-page confirmation (confirm() dialogs are blocked when hosted on claude.ai).
+    let endArmed = null;
+    const disarmEnd = () => {
+      clearTimeout(endArmed);
+      endArmed = null;
+      $("endBtn").textContent = "Finish";
+      $("endBtn").classList.remove("confirming");
+    };
+    $("endBtn").addEventListener("click", () => {
+      const left = S.ids.length - Object.keys(S.answers).length;
+      if (!left || endArmed) {
+        disarmEnd();
+        return finish();
+      }
+      $("endBtn").textContent = `${left} unanswered. Tap again to finish`;
+      $("endBtn").classList.add("confirming");
+      endArmed = setTimeout(disarmEnd, 4000);
+    });
+    $("retryWrong").addEventListener("click", () => {
+      const ids = S.ids.filter((id, i) => S.answers[i] !== BY_ID.get(id).answer);
+      newSession(orderList(ids.map((id) => BY_ID.get(id))).map((it) => it.id), "retry");
+    });
+    $("retryAll").addEventListener("click", () =>
+      newSession(orderList(S.ids.map((id) => BY_ID.get(id))).map((it) => it.id), "retry"));
+    $("backSetup").addEventListener("click", () => {
+      store.del(KEY_SESSION);
+      S = null;
+      initSetup();
+    });
+    $("resumeBtn").addEventListener("click", () => (S.finished ? (renderSummary(), show("summary")) : startQuiz()));
+    $("discardBtn").addEventListener("click", () => {
+      store.del(KEY_SESSION);
+      S = null;
+      $("resumeBox").hidden = true;
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if ($("quiz").hidden || e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[1-4]$/.test(e.key)) {
+        const btns = $("qChoices").querySelectorAll("button");
+        const b = btns[+e.key - 1];
+        if (b) b.click();
+      } else if (e.key === "Enter" || e.key === "ArrowRight") {
+        e.preventDefault();
+        go(1);
+      } else if (e.key === "ArrowLeft") {
+        go(-1);
+      }
+    });
+    window.addEventListener("beforeunload", saveSession);
+  }
+
+  function initSetup() {
+    buildSetup();
+    const saved = store.get(KEY_SESSION);
+    if (saved && Array.isArray(saved.ids) && saved.ids.every((id) => BY_ID.has(id))) {
+      S = saved;
+      const done = Object.keys(S.answers).length;
+      $("resumeInfo").textContent =
+        `${done}/${S.ids.length} answered, ${fmtTime(S.elapsed)}` + (S.finished ? " (finished)" : "");
+      $("resumeBox").hidden = false;
+    } else {
+      $("resumeBox").hidden = true;
+    }
+    show("setup");
+  }
+
+  renderToggles();
+  wire();
+  initSetup();
+})();

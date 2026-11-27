@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCF Practice</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+
+<!-- ============ SETUP ============ -->
+<section id="setup" hidden>
+  <h1>TCF Practice — CO &amp; CE</h1>
+  <p class="muted">Goal: memorize the <b>content</b> of the correct answers.</p>
+
+  <div id="resumeBox" class="card" hidden>
+    Unfinished session: <span id="resumeInfo"></span>
+    <button id="resumeBtn" class="primary">Resume</button>
+    <button id="discardBtn">Discard</button>
+  </div>
+
+  <fieldset>
+    <legend>Level <span class="muted">(clear a row to skip that skill; both rows = CO + CE mixed)</span></legend>
+    <div id="levelRowCO" class="row"><b class="lvl-label">CO</b><span id="levelBoxCO" class="row"></span>
+      <button data-level-all="CO">Select all</button><button data-level-clear="CO">Clear all</button></div>
+    <div id="levelRowCE" class="row"><b class="lvl-label">CE</b><span id="levelBoxCE" class="row"></span>
+      <button data-level-all="CE">Select all</button><button data-level-clear="CE">Clear all</button></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Order</legend>
+    <label><input type="radio" name="order" value="level" checked> By level <span class="muted">(A1 → C2; within a level, by test)</span></label>
+    <label><input type="radio" name="order" value="test"> By test <span class="muted">(test 1 Q1 → Q39, then test 2…)</span></label>
+    <label>Random question order:
+      <label><input type="radio" name="random" value="no" checked> No</label>
+      <label><input type="radio" name="random" value="group"> Within each level / test</label>
+      <label><input type="radio" name="random" value="all"> Fully mixed <span class="muted">(ignores order)</span></label>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Test</legend>
+    <div class="row">
+      <input id="testRange" type="text" placeholder="e.g. 40-44, 3, 7">
+      <button id="applyRange">Apply</button>
+      <button id="selectAllTests">Select all</button>
+      <button id="clearTests">Clear all</button>
+    </div>
+    <div id="testBox" class="grid"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Options</legend>
+    <label><input id="includeIncomplete" type="checkbox"> Include questions with incomplete options
+      <span class="muted">(<span id="incompleteCount">0</span> CO A1/A2 questions whose options are only in the transcript — see incomplete_choices.txt)</span></label>
+    <label>Max questions: <input id="limit" type="number" min="1" placeholder="all" style="width:7em"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Display</legend>
+    <div class="toggles" data-toggles></div>
+  </fieldset>
+
+  <p><b id="matchCount">0</b> matching questions. <button id="startBtn" class="primary">Start</button></p>
+</section>
+
+<!-- ============ QUIZ ============ -->
+<section id="quiz" hidden>
+  <div class="bar">
+    <span id="qMeta" class="tag"></span>
+    <span id="qProgress"></span>
+    <span id="qScore"></span>
+    <span id="timer" class="timer">00:00</span>
+  </div>
+  <div class="toggles small" data-toggles></div>
+
+  <div id="qQuestion" class="question" hidden></div>
+  <ol id="qChoices" class="choices"></ol>
+  <div id="qFeedback" class="feedback" hidden></div>
+
+  <div id="qReveal">
+    <div id="qText" class="card" hidden></div>
+    <div id="qNotes" class="card notes" hidden></div>
+  </div>
+
+  <div class="nav">
+    <button id="prevBtn">← Previous</button>
+    <button id="nextBtn" class="primary">Next →</button>
+    <span class="spacer"></span>
+    <button id="endBtn">Finish</button>
+  </div>
+  <p class="muted small">Keys: 1–4 pick an answer · Enter / → next · ← previous</p>
+</section>
+
+<!-- ============ SUMMARY ============ -->
+<section id="summary" hidden>
+  <h1>Summary</h1>
+  <div id="sumHead" class="card big"></div>
+  <div class="row">
+    <button id="retryWrong" class="primary">Retry wrong answers</button>
+    <button id="retryAll">Retry all</button>
+    <button id="backSetup">Back to setup</button>
+  </div>
+  <h2>By skill × level</h2>
+  <div id="sumLevel"></div>
+  <h2>By test</h2>
+  <div id="sumTest"></div>
+  <h2>Wrong / unanswered</h2>
+  <div id="sumWrong"></div>
+</section>
+
+<p id="loading">Loading data…</p>
+</main>
+<script src="data-co.js"></script>
+<script src="data-ce.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -274,7 +274,25 @@
 
   // ---------- session ----------
   let S = null; // {ids, perms, answers, cur, elapsed, finished, label}
-  let tick = null, runningSince = null, jumpTimer = null;
+  let tick = null, runningSince = null, jumpTimer = null, paused = false;
+  const allAnswered = () => Object.keys(S.answers).length === S.ids.length;
+
+  // Pause: clock stops and answers are locked (navigation still works).
+  function togglePause() {
+    if (!S || $("quiz").hidden) return;
+    if (paused) {
+      paused = false;
+      if (!allAnswered()) startTimer();
+    } else {
+      if (allAnswered()) return;
+      paused = true;
+      clearTimeout(jumpTimer);
+      stopTimer();
+      $("timer").textContent = fmtTime(S.elapsed);
+      saveSession();
+    }
+    renderQuestion();
+  }
 
   function newSession(ids, label) {
     S = {
@@ -309,6 +327,7 @@
   }
 
   function startQuiz() {
+    paused = false;
     show("quiz");
     if (Object.keys(S.answers).length < S.ids.length) startTimer();
     else $("timer").textContent = fmtTime(S.elapsed);
@@ -339,8 +358,8 @@
       const b = el("button", {},
         el("span", { class: "k" }, shuffled ? String(i + 1) : key),
         el("span", {}, choiceText(it, key)));
+      b.disabled = paused;
       if (answered) {
-        b.disabled = false;
         if (key === it.answer) b.classList.add("ok");
         else if (key === picked) b.classList.add("bad");
       }
@@ -348,16 +367,24 @@
       ol.append(el("li", {}, b));
     });
 
+    const wrong = answered && picked !== it.answer;
     const fb = $("qFeedback");
-    fb.hidden = !answered;
+    fb.hidden = !answered && !paused;
     if (answered) {
-      const ok = picked === it.answer;
-      fb.className = "feedback " + (ok ? "ok" : "bad");
-      fb.textContent = ok ? "✓ Correct" : "✗ Wrong";
+      fb.className = "feedback " + (wrong ? "bad" : "ok");
+      fb.textContent = wrong ? "✗ Wrong" : "✓ Correct";
+    } else if (paused) {
+      fb.className = "feedback muted";
+      fb.textContent = "⏸ Paused — press Resume to answer";
     }
+    $("pauseBtn").textContent = paused ? "▶ Resume" : "⏸ Pause";
+    $("pauseBtn").classList.toggle("primary", paused);
+    $("pauseBtn").disabled = !paused && allAnswered();
+    $("timer").classList.toggle("muted", paused);
 
+    // A wrong answer always reveals the transcript and study notes.
     const tBox = $("qText");
-    tBox.hidden = !((it.incomplete || (answered && prefs.showText)) && (it.text || it.image));
+    tBox.hidden = !((it.incomplete || (answered && (prefs.showText || wrong))) && (it.text || it.image));
     tBox.innerHTML = "";
     if (!tBox.hidden) {
       tBox.append(el("div", { class: "label" }, it.incomplete
@@ -367,7 +394,7 @@
       if (it.text) tBox.append(el("div", {}, it.text));
     }
     const nBox = $("qNotes");
-    nBox.hidden = !(answered && prefs.showNotes);
+    nBox.hidden = !(answered && (prefs.showNotes || wrong));
     nBox.innerHTML = it.notes
       ? `<div class="label">Study notes</div>${it.notes}`
       : `<div class="label">Study notes</div><p class="muted">No study notes for this question.</p>`;
@@ -378,7 +405,7 @@
   }
 
   function choose(key) {
-    if (S.answers[S.cur] !== undefined) return; // first click counts
+    if (paused || S.answers[S.cur] !== undefined) return; // first click counts
     S.answers[S.cur] = key;
     saveSession();
     renderQuestion();
@@ -410,6 +437,7 @@
 
   // ---------- summary ----------
   function finish() {
+    paused = false;
     stopTimer();
     S.finished = true;
     saveSession();
@@ -488,6 +516,7 @@
     });
     $("prevBtn").addEventListener("click", () => go(-1));
     $("nextBtn").addEventListener("click", () => go(1));
+    $("pauseBtn").addEventListener("click", togglePause);
     // In-page confirmation (confirm() dialogs are blocked when hosted on claude.ai).
     let endArmed = null;
     const disarmEnd = () => {
@@ -535,6 +564,8 @@
         go(1);
       } else if (e.key === "ArrowLeft") {
         go(-1);
+      } else if (e.key === "p" || e.key === "P") {
+        togglePause();
       }
     });
     window.addEventListener("beforeunload", saveSession);

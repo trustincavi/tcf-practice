@@ -45,14 +45,18 @@
   // Carry over display/order settings from v2 prefs; selection and the new defaults start fresh.
   const old = store.get(KEY_PREFS_OLD) || {};
   const carried = {};
-  for (const k of ["showQuestion", "showText", "showNotes", "order", "random", "limit", "includeIncomplete"])
+  for (const k of ["showQuestion", "showText", "showNotes", "order", "limit", "includeIncomplete"])
     if (k in old) carried[k] = old[k];
   const prefs = Object.assign(
     { showQuestion: false, showText: false, showNotes: false, shuffleChoices: true, fastNext: true,
-      order: "level", sel: ALL_KEYS.slice(), random: "no", limit: "", includeIncomplete: false },
+      order: "level", randomLevel: false, randomTest: false, sel: ALL_KEYS.slice(), limit: "", includeIncomplete: false },
     store.get(KEY_PREFS) || carried
   );
-  if (!["no", "group", "all"].includes(prefs.random)) prefs.random = "no";
+  // Old "random" setting: all -> Fully mixed, group -> "Random within" box of the chosen order.
+  if (prefs.random === "all") prefs.order = "mixed";
+  if (prefs.random === "group") prefs[prefs.order === "test" ? "randomTest" : "randomLevel"] = true;
+  delete prefs.random;
+  if (!["level", "test", "mixed"].includes(prefs.order)) prefs.order = "level";
   const sel = new Set((Array.isArray(prefs.sel) ? prefs.sel : []).filter((k) => QCOUNT.has(k)));
   const savePrefs = () => { prefs.sel = [...sel]; store.set(KEY_PREFS, prefs); };
 
@@ -214,18 +218,24 @@
   function buildSetup() {
     buildTree();
     document.querySelectorAll('input[name="order"]').forEach((r) => (r.checked = r.value === prefs.order));
-    document.querySelectorAll('input[name="random"]').forEach((r) => (r.checked = r.value === prefs.random));
+    $("randomLevel").checked = prefs.randomLevel;
+    $("randomTest").checked = prefs.randomTest;
     $("limit").value = prefs.limit;
     $("includeIncomplete").checked = prefs.includeIncomplete;
-    $("incompleteCount").textContent = ITEMS.filter((it) => it.incomplete).length;
-    document.querySelectorAll('#setup input[type="radio"], #limit, #includeIncomplete')
+    const nInc = ITEMS.filter((it) => it.incomplete).length;
+    $("incompleteCount").textContent = nInc;
+    $("incompleteRow").hidden = nInc === 0; // only relevant when the data has such questions
+    document.querySelectorAll('#setup input[type="radio"], #randomLevel, #randomTest, #limit, #includeIncomplete')
       .forEach((i) => i.addEventListener("change", readSetup));
     readSetup();
   }
 
   function readSetup() {
     prefs.order = document.querySelector('input[name="order"]:checked').value;
-    prefs.random = document.querySelector('input[name="random"]:checked').value;
+    prefs.randomLevel = $("randomLevel").checked;
+    prefs.randomTest = $("randomTest").checked;
+    $("randomLevel").disabled = prefs.order !== "level";
+    $("randomTest").disabled = prefs.order !== "test";
     syncTree();
     prefs.limit = $("limit").value;
     prefs.includeIncomplete = $("includeIncomplete").checked;
@@ -241,12 +251,11 @@
       sel.has(selKey(it.skill, it.level, it.test)) && (prefs.includeIncomplete || !it.incomplete));
   }
 
-  // Order + random:
-  //   no    -> fixed order (by level or by test)
-  //   group -> keep the level/test blocks in order, shuffle questions inside each block
-  //   all   -> shuffle everything (order setting ignored)
+  // Order:
+  //   level / test -> fixed order; "Random within" shuffles inside each level / test block
+  //   mixed        -> shuffle everything
   function orderList(items) {
-    if (prefs.random === "all") return shuffle(items);
+    if (prefs.order === "mixed") return shuffle(items);
     const skillRank = (s) => (s === "CO" ? 0 : 1);
     const byLevel = prefs.order === "level";
     const groupKey = (it) => (byLevel ? LEVELS.indexOf(it.level) : it.test);
@@ -254,7 +263,7 @@
       groupKey(a) - groupKey(b) ||
       (byLevel ? a.test - b.test : 0) ||
       skillRank(a.skill) - skillRank(b.skill) || a.q - b.q);
-    if (prefs.random !== "group") return list;
+    if (!(byLevel ? prefs.randomLevel : prefs.randomTest)) return list;
     const out = [];
     for (let i = 0; i < list.length; ) {
       let j = i;

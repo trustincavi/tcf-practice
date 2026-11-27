@@ -28,18 +28,22 @@
 
   <fieldset>
     <legend>Order</legend>
-    <label><input type="radio" name="order" value="level" checked> By level <span class="muted">(A1 → C2; within a level, by test)</span></label>
-    <label><input type="radio" name="order" value="test"> By test <span class="muted">(test 1 Q1 → Q39, then test 2…)</span></label>
-    <label>Random question order:
-      <label><input type="radio" name="random" value="no" checked> No</label>
-      <label><input type="radio" name="random" value="group"> Within each level / test</label>
-      <label><input type="radio" name="random" value="all"> Fully mixed <span class="muted">(ignores order)</span></label>
-    </label>
+    <div class="row order-row">
+      <label><input type="radio" name="order" value="level" checked> By level <span class="muted">(A1 → C2; inside a level, test by test)</span></label>
+      <label class="sub"><input type="checkbox" id="randomLevel"> Random within level</label>
+    </div>
+    <div class="row order-row">
+      <label><input type="radio" name="order" value="test"> By test <span class="muted">(test 1 Q1 → Q39, then test 2…)</span></label>
+      <label class="sub"><input type="checkbox" id="randomTest"> Random within test</label>
+    </div>
+    <div class="row order-row">
+      <label><input type="radio" name="order" value="mixed"> Fully mixed <span class="muted">(all selected questions shuffled together, ignoring level and test)</span></label>
+    </div>
   </fieldset>
 
   <fieldset>
     <legend>Options</legend>
-    <label><input id="includeIncomplete" type="checkbox"> Include questions with incomplete options
+    <label id="incompleteRow"><input id="includeIncomplete" type="checkbox"> Include questions with incomplete options
       <span class="muted">(<span id="incompleteCount">0</span> CO A1/A2 questions whose options are only in the transcript — see incomplete_choices.txt)</span></label>
     <label>Max questions: <input id="limit" type="number" min="1" placeholder="all" style="width:7em"></label>
   </fieldset>

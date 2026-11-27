@@ -87,3 +87,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .wrong-item .ok { color: var(--ok); }
 .wrong-item .bad { color: var(--bad); }
 details summary { cursor: pointer; color: var(--accent); }
+.scroll-x { overflow-x: auto; }
+#histBox summary { cursor: pointer; color: var(--fg); }
+#histBox .row .spacer { flex: 1; }

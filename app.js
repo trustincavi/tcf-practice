@@ -34,6 +34,23 @@
     del(k) { try { localStorage.removeItem(k); } catch {} },
   };
 
+  // ---------- practice history (this browser only) ----------
+  // hist:  newest first, [{start, end, retry, scope, n, done, ok, elapsed, finished, wrong: [ids]}]
+  // stats: {id: [seen, wrong, lastTime, lastOk(1/0)]}
+  const KEY_HIST = "tcfPractice.history.v1";
+  const KEY_STATS = "tcfPractice.stats.v1";
+  let hist = store.get(KEY_HIST);
+  if (!Array.isArray(hist)) hist = [];
+  let stats = store.get(KEY_STATS);
+  if (!stats || typeof stats !== "object") stats = {};
+  const saveHist = () => store.set(KEY_HIST, hist);
+  const saveStats = () => store.set(KEY_STATS, stats);
+  // Weak = wrong last time, or wrong in at least 1/3 of attempts.
+  const isWeak = (id) => {
+    const s = stats[id];
+    return !!s && s[1] > 0 && (s[3] === 0 || s[1] / s[0] >= 1 / 3);
+  };
+
   // ---------- display toggles ----------
   const TOGGLES = [
     ["showQuestion", "Show question"],
@@ -243,6 +260,7 @@
     const n = selectItems().length;
     $("matchCount").textContent = n;
     $("startBtn").disabled = n === 0;
+    renderHistory(); // weak count can depend on the selection
   }
 
   // A question is in when its (skill, level, test) box is ticked. Nothing ticked = no questions.
@@ -304,7 +322,9 @@
   }
 
   function newSession(ids, label) {
+    archiveSession(); // keep the previous session in history before replacing it
     S = {
+      started: Date.now(),
       ids,
       perms: ids.map((id) => shuffle(BY_ID.get(id).choices.map((c) => c.key))),
       answers: {},
@@ -317,6 +337,53 @@
     startQuiz();
   }
   const saveSession = () => S && store.set(KEY_SESSION, Object.assign({}, S, { elapsed: elapsedNow() }));
+
+  // "CO B2,C1 · T20-24,31 | CE C1 · T5"
+  const ranges = (nums) => {
+    const a = [...new Set(nums)].sort((x, y) => x - y), out = [];
+    for (let i = 0; i < a.length; ) {
+      let j = i;
+      while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+      out.push(i === j ? `${a[i]}` : `${a[i]}-${a[j]}`);
+      i = j + 1;
+    }
+    return out.join(",");
+  };
+  function describe(ids) {
+    const g = {};
+    for (const id of ids) {
+      const it = BY_ID.get(id);
+      if (!it) continue;
+      const x = (g[it.skill] = g[it.skill] || { lv: new Set(), t: [] });
+      x.lv.add(it.level);
+      x.t.push(it.test);
+    }
+    return SKILLS.filter((s) => g[s])
+      .map((s) => `${s} ${LEVELS.filter((l) => g[s].lv.has(l)).join(",")} · T${ranges(g[s].t)}`).join(" | ");
+  }
+
+  // Save the current session into the history (once). Sessions with no answer are not kept.
+  function archiveSession() {
+    if (!S || S.archived) return;
+    const idx = Object.keys(S.answers);
+    if (!idx.length) return;
+    const wrong = [];
+    let ok = 0;
+    for (const i of idx) {
+      const id = S.ids[i];
+      if (S.answers[i] === BY_ID.get(id).answer) ok++;
+      else wrong.push(id);
+    }
+    hist.unshift({
+      start: S.started || Date.now(), end: Date.now(), retry: S.label === "retry",
+      scope: describe(S.ids), n: S.ids.length, done: idx.length, ok,
+      elapsed: elapsedNow(), finished: !!S.finished, wrong,
+    });
+    if (hist.length > 500) hist.length = 500;
+    S.archived = true;
+    saveHist();
+    saveSession();
+  }
 
   function elapsedNow() {
     return S.elapsed + (runningSince ? Date.now() - runningSince : 0);
@@ -352,6 +419,8 @@
 
     $("qMeta").textContent = meta(it);
     $("qProgress").textContent = `Question ${S.cur + 1}/${S.ids.length}`;
+    const qs = stats[it.id];
+    $("qStat").textContent = qs ? `seen ${qs[0]}× · wrong ${qs[1]}×` : "new";
     $("qScore").textContent = `Correct ${correct}/${done}`;
 
     const qBox = $("qQuestion");
@@ -420,9 +489,16 @@
   function choose(key) {
     if (paused || S.answers[S.cur] !== undefined) return; // first click counts
     S.answers[S.cur] = key;
+    const it = BY_ID.get(S.ids[S.cur]);
+    const st = stats[it.id] || [0, 0, 0, 1];
+    st[0]++;
+    if (key !== it.answer) st[1]++;
+    st[2] = Date.now();
+    st[3] = key === it.answer ? 1 : 0;
+    stats[it.id] = st;
+    saveStats();
     saveSession();
     renderQuestion();
-    const it = BY_ID.get(S.ids[S.cur]);
     if (prefs.fastNext && key === it.answer && S.cur < S.ids.length - 1) {
       const from = S.cur;
       clearTimeout(jumpTimer);
@@ -453,6 +529,7 @@
     paused = false;
     stopTimer();
     S.finished = true;
+    archiveSession();
     saveSession();
     renderSummary();
     show("summary");
@@ -555,16 +632,20 @@
     $("retryAll").addEventListener("click", () =>
       newSession(orderList(S.ids.map((id) => BY_ID.get(id))).map((it) => it.id), "retry"));
     $("backSetup").addEventListener("click", () => {
+      archiveSession();
       store.del(KEY_SESSION);
       S = null;
       initSetup();
     });
     $("resumeBtn").addEventListener("click", () => (S.finished ? (renderSummary(), show("summary")) : startQuiz()));
     $("discardBtn").addEventListener("click", () => {
+      archiveSession(); // answers already given still count in history
       store.del(KEY_SESSION);
       S = null;
       $("resumeBox").hidden = true;
+      renderHistory();
     });
+    wireHistory();
 
     document.addEventListener("keydown", (e) => {
       if ($("quiz").hidden || e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -596,7 +677,136 @@
     } else {
       $("resumeBox").hidden = true;
     }
+    renderHistory();
     show("setup");
+  }
+
+  // ---------- history panel ----------
+  const fmtDate = (t) => {
+    const d = new Date(t), p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  let histShowAll = false;
+
+  function weakIds() {
+    return ITEMS.filter((it) => isWeak(it.id) &&
+      (!$("weakInSel").checked || sel.has(selKey(it.skill, it.level, it.test))));
+  }
+
+  function renderHistory() {
+    const answered = hist.reduce((a, h) => a + h.done, 0), ok = hist.reduce((a, h) => a + h.ok, 0);
+    const practiced = Object.keys(stats).filter((id) => BY_ID.has(id));
+    $("histSummary").textContent = hist.length ? `· ${hist.length} session${hist.length === 1 ? "" : "s"}` : "· empty";
+    $("histStats").innerHTML = hist.length || practiced.length
+      ? `<b>${answered}</b> answers in <b>${hist.length}</b> session${hist.length === 1 ? "" : "s"} · accuracy <b>${pct(ok, answered)}</b> · ` +
+        `<b>${practiced.length}</b> different questions practiced (of ${ITEMS.length}) · ` +
+        `<b>${practiced.filter((id) => stats[id][1] > 0).length}</b> ever answered wrong`
+      : `<span class="muted">No practice recorded yet in this browser.</span>`;
+    const weak = weakIds().length;
+    $("weakCount").textContent = weak;
+    $("weakBtn").disabled = !weak;
+
+    const rows = histShowAll ? hist : hist.slice(0, 20);
+    let h = rows.length
+      ? `<table><tr><th>Date</th><th>Questions</th><th class="num">Score</th><th class="num">Time</th><th></th></tr>`
+      : "";
+    rows.forEach((s, i) => {
+      const tag = (s.retry ? ` <span class="muted">(retry)</span>` : "") + (s.finished ? "" : ` <span class="muted">(unfinished)</span>`);
+      const nWrong = s.wrong.filter((id) => BY_ID.has(id)).length;
+      h += `<tr><td>${fmtDate(s.start)}</td><td>${s.scope}${tag}</td>` +
+        `<td class="num">${s.ok}/${s.done} <span class="muted">(${pct(s.ok, s.done)})</span>` +
+        (s.done < s.n ? `<div class="muted small">of ${s.n}</div>` : "") + `</td>` +
+        `<td class="num">${fmtTime(s.elapsed)}</td>` +
+        `<td><button data-hretry="${i}" ${nWrong ? "" : "disabled"}>Retry wrong (${nWrong})</button></td></tr>`;
+    });
+    $("histList").innerHTML = rows.length ? h + `</table>` : "";
+    $("histMore").hidden = hist.length <= 20;
+    $("histMore").textContent = histShowAll ? "Show last 20 only" : `Show all ${hist.length}`;
+  }
+
+  function wireHistory() {
+    $("weakInSel").addEventListener("change", renderHistory);
+    $("weakBtn").addEventListener("click", () => {
+      let list = orderList(weakIds());
+      const n = parseInt(prefs.limit, 10);
+      if (n > 0) list = list.slice(0, n);
+      if (list.length) newSession(list.map((it) => it.id), "retry");
+    });
+    $("histList").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-hretry]");
+      if (!b) return;
+      const ids = hist[+b.dataset.hretry].wrong.filter((id) => BY_ID.has(id));
+      if (ids.length) newSession(orderList(ids.map((id) => BY_ID.get(id))).map((it) => it.id), "retry");
+    });
+    $("histMore").addEventListener("click", () => {
+      histShowAll = !histShowAll;
+      renderHistory();
+    });
+    const msg = (t) => ($("histMsg").textContent = t);
+
+    $("exportBtn").addEventListener("click", () => {
+      const data = JSON.stringify({ app: "tcf-practice", version: 1, exported: Date.now(), history: hist, stats });
+      const a = el("a", { href: URL.createObjectURL(new Blob([data], { type: "application/json" })),
+        download: `tcf-practice-history-${fmtDate(Date.now()).slice(0, 10)}.json` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      msg("Exported. Import that file on another device to merge.");
+    });
+    $("importBtn").addEventListener("click", () => $("importFile").click());
+    $("importFile").addEventListener("change", async () => {
+      const f = $("importFile").files[0];
+      $("importFile").value = "";
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (!Array.isArray(data.history) || typeof data.stats !== "object") throw new Error("not a history file");
+        // Merge: sessions by start time; per question keep the record with more attempts.
+        const seen = new Set(hist.map((h) => `${h.start}|${h.end}`));
+        let added = 0;
+        for (const h of data.history) {
+          if (!h || seen.has(`${h.start}|${h.end}`)) continue;
+          hist.push(h);
+          added++;
+        }
+        hist.sort((a, b) => b.start - a.start);
+        for (const [id, s] of Object.entries(data.stats)) {
+          const cur = stats[id];
+          if (!Array.isArray(s)) continue;
+          if (!cur || s[0] > cur[0] || (s[0] === cur[0] && s[2] > cur[2])) stats[id] = s;
+        }
+        saveHist();
+        saveStats();
+        renderHistory();
+        msg(`Imported: ${added} new sessions merged.`);
+      } catch (err) {
+        msg("Import failed: " + err.message);
+      }
+    });
+    // Two-tap confirm (no confirm() dialogs).
+    let armed = null;
+    $("clearHist").addEventListener("click", () => {
+      if (!armed) {
+        $("clearHist").textContent = "Tap again to delete all history";
+        $("clearHist").classList.add("confirming");
+        armed = setTimeout(() => {
+          armed = null;
+          $("clearHist").textContent = "Clear history";
+          $("clearHist").classList.remove("confirming");
+        }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = null;
+      hist = [];
+      stats = {};
+      saveHist();
+      saveStats();
+      $("clearHist").textContent = "Clear history";
+      $("clearHist").classList.remove("confirming");
+      renderHistory();
+      msg("History cleared.");
+    });
   }
 
   renderToggles();

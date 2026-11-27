@@ -54,6 +54,27 @@
   </fieldset>
 
   <p><b id="matchCount">0</b> matching questions. <button id="startBtn" class="primary">Start</button></p>
+
+  <details id="histBox" class="card">
+    <summary><b>History</b> <span id="histSummary" class="muted"></span></summary>
+    <p id="histStats"></p>
+    <div class="row">
+      <button id="weakBtn" class="primary">Practice weak questions (<span id="weakCount">0</span>)</button>
+      <label><input type="checkbox" id="weakInSel"> only inside the current Questions selection</label>
+    </div>
+    <p class="muted small">Weak = wrong the last time, or wrong in at least 1/3 of attempts. Uses the Order and Max questions settings above.</p>
+    <div id="histList" class="scroll-x"></div>
+    <button id="histMore" class="link" hidden></button>
+    <div class="row">
+      <button id="exportBtn">Export</button>
+      <button id="importBtn">Import</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <span class="spacer"></span>
+      <button id="clearHist">Clear history</button>
+    </div>
+    <p id="histMsg" class="muted small"></p>
+    <p class="muted small">History is saved in this browser only. Use Export / Import to move it to another device (imports are merged).</p>
+  </details>
 </section>
 
 <!-- ============ QUIZ ============ -->
@@ -61,6 +82,7 @@
   <div class="bar">
     <span id="qMeta" class="tag"></span>
     <span id="qProgress"></span>
+    <span id="qStat" class="muted small"></span>
     <span id="qScore"></span>
     <span id="timer" class="timer">00:00</span>
   </div>

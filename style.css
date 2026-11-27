@@ -67,7 +67,8 @@ button:disabled { opacity: .45; cursor: default; }
 .choices .k { color: var(--muted); font-weight: 600; min-width: 1.4em; }
 .choices button.ok { background: var(--ok-bg); border-color: var(--ok); }
 .choices button.bad { background: var(--bad-bg); border-color: var(--bad); }
-.feedback { font-weight: 700; font-size: 1.1rem; margin: 6px 0; }
+.feedback { font-weight: 700; font-size: 1.1rem; margin: 6px 0; text-align: center;
+  height: 1.8rem; line-height: 1.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feedback.ok { color: var(--ok); }
 .feedback.bad { color: var(--bad); }
 .nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }

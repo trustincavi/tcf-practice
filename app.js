@@ -378,13 +378,17 @@
 
     const wrong = answered && picked !== it.answer;
     const fb = $("qFeedback");
-    fb.hidden = !answered && !paused;
+    // The feedback line always keeps its height, so the buttons below never move.
+    fb.hidden = false;
     if (answered) {
       fb.className = "feedback " + (wrong ? "bad" : "ok");
       fb.textContent = wrong ? "✗ Wrong" : "✓ Correct";
     } else if (paused) {
       fb.className = "feedback muted";
-      fb.textContent = "⏸ Paused — press Resume to answer";
+      fb.textContent = "⏸ Paused — Resume to answer";
+    } else {
+      fb.className = "feedback";
+      fb.textContent = "";
     }
     $("pauseBtn").textContent = paused ? "▶ Resume" : "⏸ Pause";
     $("pauseBtn").classList.toggle("primary", paused);

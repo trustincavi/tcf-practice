@@ -2,7 +2,8 @@
   "use strict";
   const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
   const KEY_SESSION = "tcfPractice.session.v1";
-  const KEY_PREFS = "tcfPractice.prefs.v2"; // v2: empty selection = nothing (was: = all)
+  const KEY_PREFS = "tcfPractice.prefs.v3"; // v3: per skill/level/test selection
+  const KEY_PREFS_OLD = "tcfPractice.prefs.v2";
   const $ = (id) => document.getElementById(id);
 
   // data-co.js and data-ce.js each push their questions into window.TCF_ITEMS.
@@ -13,7 +14,18 @@
     return;
   }
   const BY_ID = new Map(ITEMS.map((it) => [it.id, it]));
-  const TESTS = [...new Set(ITEMS.map((it) => it.test))].sort((a, b) => a - b);
+  // Selection is per (skill, level, test). AVAIL[skill][level] = tests that exist there.
+  const SKILLS = ["CO", "CE"];
+  const selKey = (s, l, t) => `${s}|${l}|${t}`;
+  const AVAIL = {}, QCOUNT = new Map();
+  for (const it of ITEMS) {
+    ((AVAIL[it.skill] = AVAIL[it.skill] || {})[it.level] = AVAIL[it.skill][it.level] || new Set()).add(it.test);
+    const k = selKey(it.skill, it.level, it.test);
+    QCOUNT.set(k, (QCOUNT.get(k) || 0) + 1);
+  }
+  for (const s in AVAIL) for (const l in AVAIL[s]) AVAIL[s][l] = [...AVAIL[s][l]].sort((a, b) => a - b);
+  const ALL_KEYS = [...QCOUNT.keys()];
+  const keysOf = (s, l) => ALL_KEYS.filter((k) => k.startsWith(l ? `${s}|${l}|` : `${s}|`));
 
   // ---------- storage (never trusted to exist) ----------
   const store = {
@@ -28,16 +40,21 @@
     ["showText", "Show transcript / reading text (after answering)"],
     ["showNotes", "Show study notes (after answering)"],
     ["shuffleChoices", "Shuffle answer positions"],
-    ["fastJump", "Fast jump (auto-next 1s after a correct answer)"],
+    ["fastNext", "Fast Next (auto-next 1s after a correct answer)"],
   ];
+  // Carry over display/order settings from v2 prefs; selection and the new defaults start fresh.
+  const old = store.get(KEY_PREFS_OLD) || {};
+  const carried = {};
+  for (const k of ["showQuestion", "showText", "showNotes", "order", "random", "limit", "includeIncomplete"])
+    if (k in old) carried[k] = old[k];
   const prefs = Object.assign(
-    { showQuestion: false, showText: false, showNotes: false, shuffleChoices: false, fastJump: false,
-      order: "level", levelsCO: LEVELS.slice(), levelsCE: LEVELS.slice(), tests: TESTS.slice(),
-      random: "no", limit: "", includeIncomplete: false },
-    store.get(KEY_PREFS) || {}
+    { showQuestion: false, showText: false, showNotes: false, shuffleChoices: true, fastNext: true,
+      order: "level", sel: ALL_KEYS.slice(), random: "no", limit: "", includeIncomplete: false },
+    store.get(KEY_PREFS) || carried
   );
   if (!["no", "group", "all"].includes(prefs.random)) prefs.random = "no";
-  const savePrefs = () => store.set(KEY_PREFS, prefs);
+  const sel = new Set((Array.isArray(prefs.sel) ? prefs.sel : []).filter((k) => QCOUNT.has(k)));
+  const savePrefs = () => { prefs.sel = [...sel]; store.set(KEY_PREFS, prefs); };
 
   function renderToggles() {
     document.querySelectorAll("[data-toggles]").forEach((box) => {
@@ -93,25 +110,109 @@
   }
 
   // ---------- setup screen ----------
-  function buildSetup() {
-    for (const sk of ["CO", "CE"]) {
-      const lb = $("levelBox" + sk);
-      lb.innerHTML = "";
+  // Tree: Skill (Select all / Clear all / test range) → Level (tri-state box, "Tests" panel) → Test boxes.
+  const refs = { skill: {}, level: {}, test: {} };
+  const setKeys = (keys, on) => {
+    for (const k of keys) on ? sel.add(k) : sel.delete(k);
+    readSetup();
+  };
+  const parseRange = (txt) => {
+    const want = new Set();
+    for (const part of txt.split(/[,;\s]+/)) {
+      const m = part.match(/^(\d+)(?:-(\d+))?$/);
+      if (!m) continue;
+      let a = +m[1], b = m[2] ? +m[2] : a;
+      if (a > b) [a, b] = [b, a];
+      for (let t = a; t <= b; t++) want.add(t);
+    }
+    return want;
+  };
+  // Range box: keep exactly the listed tests (in this skill, or in this level only).
+  function rangeBox(sk, lv) {
+    const inp = el("input", { type: "text", placeholder: "tests, e.g. 40-44, 3, 7", class: "range" });
+    const apply = () => {
+      const want = parseRange(inp.value);
+      if (!want.size) return;
+      for (const k of keysOf(sk, lv)) want.has(+k.split("|")[2]) ? sel.add(k) : sel.delete(k);
+      readSetup();
+    };
+    const b = el("button", {}, "Apply");
+    b.addEventListener("click", apply);
+    inp.addEventListener("keydown", (e) => e.key === "Enter" && apply());
+    return [inp, b];
+  }
+  const btn = (label, fn) => {
+    const b = el("button", {}, label);
+    b.addEventListener("click", fn);
+    return b;
+  };
+
+  function buildTree() {
+    const root = $("tree");
+    root.innerHTML = "";
+    for (const sk of SKILLS) {
+      const box = el("div", { class: "skill" });
+      const count = el("span", { class: "muted small" });
+      refs.skill[sk] = { count };
+      box.append(el("div", { class: "row skill-head" },
+        el("b", { class: "skill-name" }, sk),
+        btn("Select all", () => setKeys(keysOf(sk), true)),
+        btn("Clear all", () => setKeys(keysOf(sk), false)),
+        count));
+      box.append(el("div", { class: "row" }, ...rangeBox(sk, null)));
       for (const lv of LEVELS) {
-        const cb = el("input", { type: "checkbox", value: lv });
-        cb.checked = prefs["levels" + sk].includes(lv);
-        cb.addEventListener("change", readSetup);
-        lb.append(el("label", {}, cb, " " + lv));
+        const tests = (AVAIL[sk] || {})[lv];
+        if (!tests) continue;
+        const cb = el("input", { type: "checkbox" });
+        cb.addEventListener("change", () => setKeys(keysOf(sk, lv), cb.checked));
+        const lcount = el("span", { class: "muted small" });
+        const panel = el("div", { class: "panel" });
+        panel.hidden = true;
+        const toggle = btn("Tests ▾", () => {
+          panel.hidden = !panel.hidden;
+          toggle.textContent = panel.hidden ? "Tests ▾" : "Tests ▴";
+        });
+        toggle.classList.add("link");
+        refs.level[sk + lv] = { cb, count: lcount };
+        box.append(el("div", { class: "row lvl" }, el("label", { class: "lvl-label" }, cb, " " + lv), lcount, toggle));
+        panel.append(el("div", { class: "row" }, ...rangeBox(sk, lv),
+          btn("All", () => setKeys(keysOf(sk, lv), true)),
+          btn("None", () => setKeys(keysOf(sk, lv), false))));
+        const grid = el("div", { class: "grid" });
+        for (const t of tests) {
+          const k = selKey(sk, lv, t);
+          const tcb = el("input", { type: "checkbox" });
+          tcb.addEventListener("change", () => setKeys([k], tcb.checked));
+          refs.test[k] = tcb;
+          grid.append(el("label", {}, tcb, " " + t));
+        }
+        panel.append(grid);
+        box.append(panel);
       }
+      root.append(box);
     }
-    const tb = $("testBox");
-    tb.innerHTML = "";
-    for (const t of TESTS) {
-      const cb = el("input", { type: "checkbox", value: String(t) });
-      cb.checked = prefs.tests.includes(t);
-      cb.addEventListener("change", readSetup);
-      tb.append(el("label", {}, cb, " " + t));
+  }
+
+  function syncTree() {
+    for (const [k, cb] of Object.entries(refs.test)) cb.checked = sel.has(k);
+    for (const sk of SKILLS) {
+      let q = 0;
+      for (const lv of LEVELS) {
+        const r = refs.level[sk + lv];
+        if (!r) continue;
+        const keys = keysOf(sk, lv), on = keys.filter((k) => sel.has(k));
+        r.cb.checked = on.length === keys.length;
+        r.cb.indeterminate = on.length > 0 && on.length < keys.length;
+        const lq = on.reduce((a, k) => a + QCOUNT.get(k), 0);
+        q += lq;
+        r.count.textContent = `${on.length}/${keys.length} tests · ${lq} q`;
+      }
+      refs.skill[sk].count.textContent = `${q} questions selected`;
     }
+  }
+
+  function buildSetup() {
+    buildTree();
     document.querySelectorAll('input[name="order"]').forEach((r) => (r.checked = r.value === prefs.order));
     document.querySelectorAll('input[name="random"]').forEach((r) => (r.checked = r.value === prefs.random));
     $("limit").value = prefs.limit;
@@ -125,9 +226,7 @@
   function readSetup() {
     prefs.order = document.querySelector('input[name="order"]:checked').value;
     prefs.random = document.querySelector('input[name="random"]:checked').value;
-    for (const sk of ["CO", "CE"]) {
-      prefs["levels" + sk] = [...$("levelBox" + sk).querySelectorAll("input:checked")].map((i) => i.value);    }
-    prefs.tests = [...$("testBox").querySelectorAll("input:checked")].map((i) => Number(i.value));
+    syncTree();
     prefs.limit = $("limit").value;
     prefs.includeIncomplete = $("includeIncomplete").checked;
     savePrefs();
@@ -136,15 +235,10 @@
     $("startBtn").disabled = n === 0;
   }
 
-  // Filters are AND-ed: level (per skill: CO row / CE row) AND test. Nothing selected = no questions.
+  // A question is in when its (skill, level, test) box is ticked. Nothing ticked = no questions.
   function filtered() {
-    return ITEMS.filter((it) => {
-      return (
-        prefs["levels" + it.skill].includes(it.level) &&
-        prefs.tests.includes(it.test) &&
-        (prefs.includeIncomplete || !it.incomplete)
-      );
-    });
+    return ITEMS.filter((it) =>
+      sel.has(selKey(it.skill, it.level, it.test)) && (prefs.includeIncomplete || !it.incomplete));
   }
 
   // Order + random:
@@ -176,19 +270,6 @@
     const n = parseInt(prefs.limit, 10);
     if (n > 0) list = list.slice(0, n);
     return list;
-  }
-
-  function applyRange() {
-    const want = new Set();
-    for (const part of $("testRange").value.split(/[,;\s]+/)) {
-      const m = part.match(/^(\d+)(?:-(\d+))?$/);
-      if (!m) continue;
-      let a = +m[1], b = m[2] ? +m[2] : a;
-      if (a > b) [a, b] = [b, a];
-      for (let t = a; t <= b; t++) want.add(t);
-    }
-    $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = want.has(+cb.value)));
-    readSetup();
   }
 
   // ---------- session ----------
@@ -302,7 +383,7 @@
     saveSession();
     renderQuestion();
     const it = BY_ID.get(S.ids[S.cur]);
-    if (prefs.fastJump && key === it.answer && S.cur < S.ids.length - 1) {
+    if (prefs.fastNext && key === it.answer && S.cur < S.ids.length - 1) {
       const from = S.cur;
       clearTimeout(jumpTimer);
       jumpTimer = setTimeout(() => {
@@ -400,24 +481,6 @@
 
   // ---------- wiring ----------
   function wire() {
-    $("applyRange").addEventListener("click", applyRange);
-    $("testRange").addEventListener("keydown", (e) => e.key === "Enter" && applyRange());
-    document.querySelectorAll("[data-level-all], [data-level-clear]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const sk = b.dataset.levelAll || b.dataset.levelClear;
-        $("levelBox" + sk).querySelectorAll("input").forEach((cb) => (cb.checked = !!b.dataset.levelAll));
-        readSetup();
-      })
-    );
-    $("selectAllTests").addEventListener("click", () => {
-      $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = true));
-      readSetup();
-    });
-    $("clearTests").addEventListener("click", () => {
-      $("testBox").querySelectorAll("input").forEach((cb) => (cb.checked = false));
-      $("testRange").value = "";
-      readSetup();
-    });
     $("startBtn").addEventListener("click", () => {
       const list = selectItems();
       if (!list.length) return; // Start is disabled when nothing matches

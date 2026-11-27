@@ -33,7 +33,14 @@ fieldset > label label { margin-left: 10px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
 .row label { margin-right: 8px; }
 .row .row { margin: 0; }
-.lvl-label { min-width: 2.5em; }
+.lvl-label { min-width: 3.5em; font-weight: 600; }
+.skill { padding: 6px 0 10px; }
+.skill + .skill { border-top: 1px solid var(--line); }
+.skill-name { font-size: 1.1rem; min-width: 2.5em; }
+.lvl { margin: 2px 0 2px 12px; }
+.range { width: 12em; max-width: 100%; }
+.panel { margin: 0 0 8px 12px; padding: 6px 10px 8px; border-left: 2px solid var(--line); }
+button.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; margin-top: 8px; }
 .grid label { font-size: .9rem; white-space: nowrap; }
 input[type=text], input[type=number] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }

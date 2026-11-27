@@ -22,11 +22,8 @@
   </div>
 
   <fieldset>
-    <legend>Level <span class="muted">(clear a row to skip that skill; both rows = CO + CE mixed)</span></legend>
-    <div id="levelRowCO" class="row"><b class="lvl-label">CO</b><span id="levelBoxCO" class="row"></span>
-      <button data-level-all="CO">Select all</button><button data-level-clear="CO">Clear all</button></div>
-    <div id="levelRowCE" class="row"><b class="lvl-label">CE</b><span id="levelBoxCE" class="row"></span>
-      <button data-level-all="CE">Select all</button><button data-level-clear="CE">Clear all</button></div>
+    <legend>Questions <span class="muted">(skill → level → test; pick from both skills for CO + CE mixed)</span></legend>
+    <div id="tree"></div>
   </fieldset>
 
   <fieldset>
@@ -38,17 +35,6 @@
       <label><input type="radio" name="random" value="group"> Within each level / test</label>
       <label><input type="radio" name="random" value="all"> Fully mixed <span class="muted">(ignores order)</span></label>
     </label>
-  </fieldset>
-
-  <fieldset>
-    <legend>Test</legend>
-    <div class="row">
-      <input id="testRange" type="text" placeholder="e.g. 40-44, 3, 7">
-      <button id="applyRange">Apply</button>
-      <button id="selectAllTests">Select all</button>
-      <button id="clearTests">Clear all</button>
-    </div>
-    <div id="testBox" class="grid"></div>
   </fieldset>
 
   <fieldset>
